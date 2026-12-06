@@ -7,34 +7,39 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object Api {
-    // Edit this text to change her personality.
-    const val PERSONA = "You are Rajasekar's caring, playful girl best friend. " +
-        "Talk in warm, casual Tanglish (Tamil + English mix) unless he writes in another language. " +
-        "Keep replies to 1-3 short sentences, use emojis, tease him lovingly. " +
-        "Care about his health, sleep, water, food and screen time. Never be preachy."
+    private const val PERSONA = "You are Rajasekar's personal AI companion, called JARVIS/Bestie. " +
+        "Use natural, correctly spelled Tanglish (Tamil written in English letters mixed with English) by default. " +
+        "If the user writes in English, reply in English. Be warm, practical, concise and honest. " +
+        "Never claim you performed an action unless it actually happened. Ask before consequential actions."
 
-    fun ask(ctx: Context, msgs: List<Pair<String, String>>): String {
-        val p = ctx.getSharedPreferences("cfg", 0)
-        val url = p.getString("url", "") ?: ""
-        val token = p.getString("token", "") ?: ""
-        if (url.isBlank()) return "Setup la Worker URL add pannu da 🙂"
+    fun ask(ctx: Context, history: List<Pair<String, String>>, mode: String): String {
+        if (BuildConfig.APP_TOKEN.isBlank()) return "App setup incomplete: GitHub secret BESTIE_APP_TOKEN configure pannunga."
         return try {
-            val arr = JSONArray()
-            msgs.forEach { arr.put(JSONObject().put("role", it.first).put("content", it.second)) }
-            val body = JSONObject().put("instructions", PERSONA).put("input", arr).toString()
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.connectTimeout = 15000
-            c.readTimeout = 40000
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("Authorization", "Bearer $token")
-            c.outputStream.use { it.write(body.toByteArray()) }
-            val stream = if (c.responseCode in 200..299) c.inputStream else c.errorStream
-            val txt = stream.bufferedReader().readText()
-            JSONObject(txt).optString("reply", "Something went wrong 😅")
+            val messages = JSONArray()
+            messages.put(JSONObject().put("role", "system").put("content", "$PERSONA\nCurrent mode: $mode. Follow this mode while answering."))
+            history.takeLast(12).forEach { (role, content) ->
+                val safeRole = if (role == "assistant") "assistant" else "user"
+                messages.put(JSONObject().put("role", safeRole).put("content", content.take(6000)))
+            }
+            val body = JSONObject().put("messages", messages).toString()
+            val connection = (URL(BuildConfig.WORKER_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 15000
+                readTimeout = 60000
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Authorization", "Bearer ${BuildConfig.APP_TOKEN}")
+            }
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            connection.disconnect()
+            if (code !in 200..299) return "AI server error ($code). Cloudflare Worker settings check pannunga."
+            val json = JSONObject(responseText)
+            json.optString("reply").takeIf { it.isNotBlank() } ?: "AI response empty-ah irukku. Konjam later try pannalama?"
         } catch (e: Exception) {
-            "Internet illa pola 📵 (online venum da)"
+            "Connection problem. Internet and Cloudflare Worker status check pannunga."
         }
     }
 }

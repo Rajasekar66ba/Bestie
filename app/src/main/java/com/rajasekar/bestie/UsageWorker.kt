@@ -26,11 +26,11 @@ class UsageWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
         val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, cal.timeInMillis, now)
         val mins = stats.filter { it.packageName in social }.sumOf { it.totalTimeInForeground } / 60000
 
-        if (mins >= 60 && now - prefs.getLong("lastNudge", 0) > 2 * 3600_000L) {
+        if (mins >= prefs.getInt("thr", 60) && now - prefs.getLong("lastNudge", 0) > 2 * 3600_000L) {
             val line = Api.ask(ctx, listOf("user" to "Context: I spent $mins minutes on social media today. Give me a short caring nudge."))
             Bestie.show(ctx, line)
             prefs.edit().putLong("lastNudge", now).apply()
-        } else if (hour in 9..21 && now - prefs.getLong("lastWater", 0) > 3 * 3600_000L) {
+        } else if (hour in 9..21 && now - prefs.getLong("lastWater", 0) > prefs.getInt("water", 3) * 3600_000L) {
             Bestie.show(ctx, "Thanni kudichiya da? 💧 Konjam kudi, apdiye stretch pannu!")
             prefs.edit().putLong("lastWater", now).apply()
         }
