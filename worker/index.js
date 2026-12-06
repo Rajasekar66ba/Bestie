@@ -1,122 +1,97 @@
 
-const MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
-
-function toMessages(input, instructions) {
-  const messages = [];
-
-  if (instructions) {
-    messages.push({
-      role: "system",
-      content: String(instructions).slice(0, 2000)
-    });
-  }
-
-  const items = Array.isArray(input)
-    ? input.slice(-12)
-    : input
-      ? [{ role: "user", content: input }]
-      : [];
-
-  for (const item of items) {
-    if (typeof item === "string") {
-      messages.push({ role: "user", content: item });
-      continue;
-    }
-
-    if (!item || typeof item !== "object") continue;
-
-    const role = ["system", "user", "assistant"].includes(item.role)
-      ? item.role
-      : "user";
-
-    let content = item.content ?? item.text ?? "";
-
-    if (Array.isArray(content)) {
-      content = content.map(part => {
-        if (typeof part === "string") return part;
-        return part.text ?? part.input_text ?? "";
-      }).join("\n");
-    }
-
-    if (typeof content !== "string") {
-      content = JSON.stringify(content);
-    }
-
-    if (content.trim()) {
-      messages.push({ role, content: content.slice(0, 6000) });
-    }
-  }
-
-  return messages;
-}
-
 export default {
   async fetch(req, env) {
-    const headers = {
-      "Content-Type": "application/json",
+    const cors = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization"
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Content-Type": "application/json",
     };
 
     if (req.method === "OPTIONS") {
-      return new Response(null, { headers });
+      return new Response(null, { headers: cors });
+    }
+
+    if (req.method === "GET") {
+      return Response.json({
+        status: "online",
+        service: "Rajasekar AI",
+        engine: "Cloudflare Workers AI"
+      });
     }
 
     if (req.method !== "POST") {
-      return Response.json({ status: "Bestie AI online 💗" }, { headers });
+      return Response.json({ error: "Method not allowed" }, {
+        status: 405, headers: cors
+      });
     }
 
-    if (!env.APP_TOKEN || req.headers.get("Authorization") !== `Bearer ${env.APP_TOKEN}`) {
-      return Response.json(
-        { error: "Unauthorized. Check your app token." },
-        { status: 401, headers }
-      );
-    }
-
-    if (!env.AI) {
-      return Response.json(
-        { error: "Cloudflare Workers AI binding is missing." },
-        { status: 503, headers }
-      );
+    if (!env.APP_TOKEN ||
+        req.headers.get("Authorization") !== `Bearer ${env.APP_TOKEN}`) {
+      return Response.json({ error: "Unauthorized" }, {
+        status: 401, headers: cors
+      });
     }
 
     try {
-      const body = await req.json();
+      const b = await req.json();
 
-      const messages = toMessages(
-        body.input ?? body.messages ?? body.message,
-        body.instructions
+      const messages = [
+        {
+          role: "system",
+          content: String(b.instructions ||
+            "You are Bestie, Rajasekar's friendly personal AI assistant. Reply naturally in the language the user uses.")
+        }
+      ];
+
+      const history = Array.isArray(b.input)
+        ? b.input.slice(-12)
+        : [{ role: "user", content: String(b.input || b.message || "") }];
+
+      for (const item of history) {
+        if (!item || !["user", "assistant"].includes(item.role)) continue;
+
+        const content = typeof item.content === "string"
+          ? item.content
+          : Array.isArray(item.content)
+            ? item.content.map(x => x.text || "").join(" ")
+            : "";
+
+        if (content.trim()) {
+          messages.push({ role: item.role, content });
+        }
+      }
+
+      if (messages.length === 1) {
+        return Response.json({ reply: "Sollu Raja 😊" }, {
+          headers: cors
+        });
+      }
+
+      const result = await env.AI.run(
+        "@cf/meta/llama-3.1-8b-instruct",
+        {
+          messages,
+          max_tokens: 300,
+          temperature: 0.7
+        }
       );
 
-      if (!messages.length) {
-        return Response.json(
-          { error: "Please enter a message." },
-          { status: 400, headers }
-        );
-      }
+      const reply =
+        result.response ||
+        result.choices?.[0]?.message?.content ||
+        "Hmm, reply generate aagala. Try again.";
 
-      const result = await env.AI.run(MODEL, {
-        messages,
-        max_tokens: 400
-      });
-
-      const reply = result?.response;
-
-      if (!reply || typeof reply !== "string") {
-        throw new Error("AI returned an empty response.");
-      }
-
-      return Response.json({ reply }, { headers });
+      return Response.json({ reply }, { headers: cors });
 
     } catch (error) {
-      return Response.json(
-        {
-          error: "AI request failed. Please try again.",
-          details: String(error.message || error).slice(0, 300)
-        },
-        { status: 500, headers }
-      );
+      return Response.json({
+        error: true,
+        reply: "Cloudflare AI error: " + String(error.message || error)
+      }, {
+        status: 502,
+        headers: cors
+      });
     }
   }
 };
