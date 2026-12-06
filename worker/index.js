@@ -29,13 +29,41 @@ export default {
           }))
       ];
 
-      const result = await env.AI.run(
-        "@cf/meta/llama-3.1-8b-instruct",
-        {
-          messages,
-          max_tokens: 300
-        }
-      );
+   
+const result = await env.AI.run(
+  "@cf/meta/llama-3.1-8b-instruct",
+  {
+    messages,
+    max_tokens: 300
+  }
+);
+
+console.log("AI diagnostic:", JSON.stringify({
+  resultType: typeof result,
+  resultKeys: result && typeof result === "object"
+    ? Object.keys(result) : [],
+  responseType: typeof result?.response,
+  responseLength: typeof result?.response === "string"
+    ? result.response.length : 0
+}));
+
+const reply = typeof result === "string"
+  ? result
+  : result?.response;
+
+if (typeof reply !== "string" || !reply.trim()) {
+  return Response.json({
+    error: "Workers AI returned no text",
+    debug: {
+      resultType: typeof result,
+      resultKeys: result && typeof result === "object"
+        ? Object.keys(result) : []
+    }
+  }, { status: 502 });
+}
+
+return Response.json({ reply });
+
 
       return Response.json({
         reply: result.response || "Konjam later try pannalam 😅"
